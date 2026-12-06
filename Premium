@@ -1,0 +1,1212 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+local BANHMI_IMAGE = "rbxassetid://88927855485173"
+local SETTINGS_FILE = "BanhmiHub_Settings.json"
+
+-- Bảng dùng chung để dọn kết nối cũ khi chạy lại script
+local sharedEnv = _G
+if typeof(getgenv) == "function" then
+	local okEnv, env = pcall(getgenv)
+	if okEnv and type(env) == "table" then
+		sharedEnv = env
+	end
+end
+
+for _, key in ipairs({ "BanhmiHubConn", "BanhmiHubIdle", "BanhmiHubStepped", "BanhmiHubDrag" }) do
+	local old = sharedEnv[key]
+	if old then
+		pcall(function() old:Disconnect() end)
+		sharedEnv[key] = nil
+	end
+end
+
+local function resolveGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then
+			return hui
+		end
+	end
+	local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 10)
+	if pg then
+		return pg
+	end
+	local okCore, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	return (okCore and core) or game
+end
+
+local guiParent = resolveGuiParent()
+for _, child in ipairs(guiParent:GetChildren()) do
+	if child.Name == "BanhmiHub" then
+		pcall(function() child:Destroy() end)
+	end
+end
+
+local C = {
+	bg = Color3.fromRGB(22, 46, 56),
+	bar = Color3.fromRGB(27, 54, 65),
+	row = Color3.fromRGB(38, 70, 83),
+	box = Color3.fromRGB(30, 58, 70),
+	text = Color3.fromRGB(242, 246, 248),
+	sub = Color3.fromRGB(158, 184, 194),
+	off = Color3.fromRGB(78, 98, 108),
+	on = Color3.fromRGB(46, 175, 95),
+	accent = Color3.fromRGB(36, 200, 235),
+	danger = Color3.fromRGB(200, 70, 70),
+}
+
+local FARM_HEIGHT = 25 -- độ cao đứng trên đầu quái
+local ATTACK_RANGE = 80 -- tầm đánh tối đa (phải lớn hơn FARM_HEIGHT)
+local NEAREST_RANGE = 60 -- bán kính tìm quái của Auto Farm Nearest
+local SEARCH_RANGE = 1500
+local FLY_SPEED = 290
+
+local WEAPON_OPTIONS = { "Melee", "Sword", "Blox Fruit", "Gun" }
+
+-- Icon tab (đổi thành rbxassetid nếu muốn dùng ảnh)
+local ICONS = {
+	["Configs"] = "⚙",
+	["Info And Status"] = "ⓘ",
+	["Farming"] = "⚔",
+	["Setting"] = "⚙",
+}
+
+local MOB_SPOTS = {
+	{ name = "Raider", level = 700, cf = CFrame.new(-735.5, 39.2, 2363.4), questNpc = "Area1Quest", questIndex = 1 },
+	{ name = "Mercenary", level = 725, cf = CFrame.new(-929.4, 73.0, 1727.3), questNpc = "Area1Quest", questIndex = 2 },
+	{ name = "Swan Pirate", level = 775, cf = CFrame.new(900.6, 73.1, 1135.7), questNpc = "Area2Quest", questIndex = 1 },
+	{ name = "Factory Staff", level = 800, cf = CFrame.new(-265.3, 73.0, -545.4), questNpc = "Area2Quest", questIndex = 2 },
+	{ name = "Marine Lieutenant", level = 875, cf = CFrame.new(-2721.9, 73.1, -3067.3), questNpc = "MarineQuest3", questIndex = 1 },
+	{ name = "Marine Captain", level = 900, cf = CFrame.new(-1995.3, 73.0, -3294.9), questNpc = "MarineQuest3", questIndex = 2 },
+	{ name = "Zombie", level = 950, cf = CFrame.new(-5583.6, 48.5, -898.7), questNpc = "ZombieQuest", questIndex = 1 },
+	{ name = "Vampire", level = 975, cf = CFrame.new(-6141.2, 6.4, -1181.8), questNpc = "ZombieQuest", questIndex = 2 },
+	{ name = "Snow Trooper", level = 1000, cf = CFrame.new(612.3, 401.5, -5518.5), questNpc = "SnowMountainQuest", questIndex = 1 },
+	{ name = "Winter Warrior", level = 1025, cf = CFrame.new(1282.1, 429.5, -5326.0), questNpc = "SnowMountainQuest", questIndex = 2 },
+	{ name = "Horned Warrior", level = 1025, cf = CFrame.new(-6411.1, 29.2, -5798.4), questNpc = "FireSideQuest", questIndex = 1 },
+	{ name = "Magma Ninja", level = 1075, cf = CFrame.new(-5735.3, 29.2, -5493.1), questNpc = "FireSideQuest", questIndex = 2 },
+	{ name = "Lab Subordinate", level = 1100, cf = CFrame.new(-5744.4, 81.9, -4461.8), questNpc = "IceSideQuest", questIndex = 1 },
+	{ name = "Lava Pirate", level = 1200, cf = CFrame.new(-5089.8, 29.2, -4965.2), questNpc = "FireSideQuest", questIndex = 3 },
+	{ name = "Arctic Warrior", level = 1350, cf = CFrame.new(6145.3, 28.4, -6296.6), questNpc = "FrostQuest", questIndex = 1 },
+	{ name = "Snow Lurker", level = 1375, cf = CFrame.new(5533.8, 28.7, -6678.5), questNpc = "FrostQuest", questIndex = 2 },
+	{ name = "Sea Soldier", level = 1425, cf = CFrame.new(-3354.5, 27.0, -9811.6), questNpc = "ForgottenQuest", questIndex = 1 },
+}
+
+-- ================= LƯU / TẢI SETTING =================
+local DEFAULTS = {
+	autoFarm = false,
+	autoQuest = false,
+	autoNearest = false,
+	weapon = "Melee",
+}
+
+local canSave = typeof(writefile) == "function"
+	and typeof(readfile) == "function"
+	and typeof(isfile) == "function"
+
+local settings = {}
+for k, v in pairs(DEFAULTS) do
+	settings[k] = v
+end
+
+if canSave then
+	pcall(function()
+		if isfile(SETTINGS_FILE) then
+			local data = HttpService:JSONDecode(readfile(SETTINGS_FILE))
+			if type(data) == "table" then
+				for k, dv in pairs(DEFAULTS) do
+					if type(data[k]) == type(dv) then
+						settings[k] = data[k]
+					end
+				end
+			end
+		end
+	end)
+end
+
+do
+	local validWeapon = false
+	for _, w in ipairs(WEAPON_OPTIONS) do
+		if w == settings.weapon then
+			validWeapon = true
+		end
+	end
+	if not validWeapon then
+		settings.weapon = DEFAULTS.weapon
+	end
+end
+
+local function saveSettings()
+	if not canSave then
+		return
+	end
+	pcall(function()
+		writefile(SETTINGS_FILE, HttpService:JSONEncode(settings))
+	end)
+end
+
+-- ================= HÀM TIỆN ÍCH GUI =================
+local function lbl(p, txt, sz, col, font, pos, size, alignX)
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Text = txt
+	t.TextSize = sz
+	t.TextColor3 = col
+	t.Font = font
+	t.TextXAlignment = alignX or Enum.TextXAlignment.Left
+	t.Position = pos
+	t.Size = size
+	t.Parent = p
+	return t
+end
+
+local function corner(inst, radius)
+	pcall(function()
+		local c = Instance.new("UICorner")
+		c.CornerRadius = radius
+		c.Parent = inst
+	end)
+end
+
+local function stroke(inst, color, thick, transp)
+	pcall(function()
+		local s = Instance.new("UIStroke")
+		s.Color = color
+		s.Thickness = thick
+		s.Transparency = transp
+		s.Parent = inst
+	end)
+end
+
+local function padding(inst, left, right)
+	pcall(function()
+		local pd = Instance.new("UIPadding")
+		pd.PaddingLeft = UDim.new(0, left)
+		pd.PaddingRight = UDim.new(0, right)
+		pd.Parent = inst
+	end)
+end
+
+-- ================= TRẠNG THÁI =================
+local autoFarmEnabled = settings.autoFarm
+local autoQuestEnabled = settings.autoQuest
+local autoNearestEnabled = settings.autoNearest
+local selectedWeapon = settings.weapon
+
+local lockedMob = nil
+local lastQuestCheck = 0
+local lastAuraCheck = 0
+local lastAttackTime = 0
+local hoverAnchor = nil
+local lockedHoverCF = nil
+local heartbeatConn = nil
+local steppedConn = nil
+local dragConn = nil
+
+local function resetState()
+	hoverAnchor = nil
+	lockedHoverCF = nil
+	local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.PlatformStand = false
+		hum.AutoRotate = true
+	end
+end
+
+-- ================= GUI =================
+local gui = Instance.new("ScreenGui")
+gui.Name = "BanhmiHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local WIN_W, WIN_H = 520, 350
+
+local main = Instance.new("Frame")
+main.Name = "MainFrame"
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Size = UDim2.new(0, WIN_W, 0, WIN_H)
+main.Position = UDim2.new(0.5, 0, 0.5, 0)
+main.BackgroundColor3 = C.bg
+main.BackgroundTransparency = 0.04
+main.BorderSizePixel = 0
+main.ClipsDescendants = false
+main.Visible = true
+main.Parent = gui
+corner(main, UDim.new(0, 12))
+
+-- Tự thu nhỏ cho vừa màn hình (điện thoại)
+local fitScale = 1
+pcall(function()
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	fitScale = math.min((vp.X - 24) / WIN_W, (vp.Y - 24) / WIN_H)
+end)
+local baseScale = math.clamp(math.min(1, fitScale), 0.5, 1)
+local maxScale = math.clamp(math.min(1.25, fitScale), 0.5, 1.25)
+
+local uiScale = Instance.new("UIScale")
+uiScale.Scale = baseScale
+uiScale.Parent = main
+
+-- Nút tròn thu nhỏ (hình bánh mì)
+local miniBtn = Instance.new("ImageButton")
+miniBtn.Name = "BHMini"
+miniBtn.Size = UDim2.new(0, 48, 0, 48)
+miniBtn.Position = UDim2.new(0, 14, 0, 56)
+miniBtn.BackgroundColor3 = C.bar
+miniBtn.BackgroundTransparency = 0.2
+miniBtn.Image = BANHMI_IMAGE
+miniBtn.ScaleType = Enum.ScaleType.Crop
+miniBtn.AutoButtonColor = false
+miniBtn.BorderSizePixel = 0
+miniBtn.Visible = false
+miniBtn.Parent = gui
+corner(miniBtn, UDim.new(1, 0))
+stroke(miniBtn, C.accent, 1.5, 0.35)
+
+miniBtn.MouseButton1Click:Connect(function()
+	miniBtn.Visible = false
+	main.Visible = true
+end)
+
+-- Thanh tiêu đề
+local top = Instance.new("Frame")
+top.Name = "TopBar"
+top.Size = UDim2.new(1, 0, 0, 34)
+top.BackgroundTransparency = 1
+top.BorderSizePixel = 0
+top.Parent = main
+
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(1, 0, 0, 1)
+divider.Position = UDim2.new(0, 0, 0, 34)
+divider.BackgroundColor3 = C.text
+divider.BackgroundTransparency = 0.88
+divider.BorderSizePixel = 0
+divider.Parent = main
+
+lbl(top, "Banhmi Hub", 14, C.text, Enum.Font.GothamMedium, UDim2.new(0, 14, 0, 0), UDim2.new(0, 90, 1, 0))
+lbl(top, "Blox Fruit [ BETA ]", 13, C.sub, Enum.Font.Gotham, UDim2.new(0, 106, 0, 0), UDim2.new(0, 160, 1, 0))
+
+local function winBtn(xOff)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 28, 0, 28)
+	b.Position = UDim2.new(1, xOff, 0, 3)
+	b.BackgroundTransparency = 1
+	b.Text = ""
+	b.AutoButtonColor = false
+	b.Parent = top
+	return b
+end
+
+local function glyphBar(parent, w, h, rot)
+	local f = Instance.new("Frame")
+	f.AnchorPoint = Vector2.new(0.5, 0.5)
+	f.Position = UDim2.new(0.5, 0, 0.5, 0)
+	f.Size = UDim2.new(0, w, 0, h)
+	f.Rotation = rot or 0
+	f.BackgroundColor3 = C.text
+	f.BorderSizePixel = 0
+	f.Parent = parent
+	corner(f, UDim.new(1, 0))
+	return f
+end
+
+local minBtn = winBtn(-100)
+glyphBar(minBtn, 12, 2)
+
+local maxBtn = winBtn(-68)
+do
+	local box = Instance.new("Frame")
+	box.AnchorPoint = Vector2.new(0.5, 0.5)
+	box.Position = UDim2.new(0.5, 0, 0.5, 0)
+	box.Size = UDim2.new(0, 11, 0, 11)
+	box.BackgroundTransparency = 1
+	box.BorderSizePixel = 0
+	box.Parent = maxBtn
+	corner(box, UDim.new(0, 2))
+	stroke(box, C.text, 1.6, 0)
+end
+
+local closeBtn = winBtn(-36)
+glyphBar(closeBtn, 15, 2, 45)
+glyphBar(closeBtn, 15, 2, -45)
+
+minBtn.MouseButton1Click:Connect(function()
+	main.Visible = false
+	miniBtn.Visible = true
+end)
+
+local maximized = false
+maxBtn.MouseButton1Click:Connect(function()
+	maximized = not maximized
+	uiScale.Scale = maximized and maxScale or baseScale
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	-- Tắt hẳn script: dừng farm, ngắt vòng lặp, xoá giao diện
+	-- (không đổi setting đã lưu, lần sau chạy lại vẫn giữ nguyên)
+	autoFarmEnabled = false
+	autoQuestEnabled = false
+	autoNearestEnabled = false
+	if heartbeatConn then
+		heartbeatConn:Disconnect()
+		heartbeatConn = nil
+	end
+	if steppedConn then
+		steppedConn:Disconnect()
+		steppedConn = nil
+	end
+	if dragConn then
+		dragConn:Disconnect()
+		dragConn = nil
+	end
+	pcall(resetState)
+	gui:Destroy()
+end)
+
+-- Kéo cửa sổ bằng thanh tiêu đề
+do
+	local dragging = false
+	local dragStart, startPos
+
+	top.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = main.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragConn = UserInputService.InputChanged:Connect(function(input)
+		if dragging and dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = (input.Position - dragStart) / uiScale.Scale
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	sharedEnv.BanhmiHubDrag = dragConn
+end
+
+-- Cột trái
+local side = Instance.new("Frame")
+side.Size = UDim2.new(0, 160, 1, -35)
+side.Position = UDim2.new(0, 0, 0, 35)
+side.BackgroundTransparency = 1
+side.BorderSizePixel = 0
+side.Parent = main
+
+local imgBox = Instance.new("ImageLabel")
+imgBox.Name = "Logo"
+imgBox.Size = UDim2.new(0, 104, 0, 104)
+imgBox.Position = UDim2.new(0.5, -52, 0, 8)
+imgBox.BackgroundColor3 = C.row
+imgBox.BackgroundTransparency = 0.3
+imgBox.Image = BANHMI_IMAGE
+imgBox.ScaleType = Enum.ScaleType.Crop
+imgBox.BorderSizePixel = 0
+imgBox.Parent = side
+corner(imgBox, UDim.new(0, 12))
+
+local searchBox = Instance.new("TextBox")
+searchBox.Size = UDim2.new(1, -20, 0, 26)
+searchBox.Position = UDim2.new(0, 10, 0, 118)
+searchBox.BackgroundColor3 = C.row
+searchBox.BackgroundTransparency = 0.4
+searchBox.BorderSizePixel = 0
+searchBox.PlaceholderText = "Search..."
+searchBox.PlaceholderColor3 = C.sub
+searchBox.Text = ""
+searchBox.ClearTextOnFocus = false
+searchBox.TextSize = 11
+searchBox.TextColor3 = C.text
+searchBox.TextXAlignment = Enum.TextXAlignment.Left
+searchBox.Font = Enum.Font.Gotham
+searchBox.Parent = side
+corner(searchBox, UDim.new(0, 8))
+padding(searchBox, 8, 26)
+lbl(searchBox, "🔍", 12, C.sub, Enum.Font.Gotham, UDim2.new(1, -24, 0, 0), UDim2.new(0, 20, 1, 0), Enum.TextXAlignment.Center)
+
+local tabList = { "Configs", "Info And Status", "Farming", "Setting" }
+local pages, tabs = {}, {}
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -178, 1, -46)
+content.Position = UDim2.new(0, 166, 0, 42)
+content.BackgroundTransparency = 1
+content.BorderSizePixel = 0
+content.Parent = main
+
+local function showTab(name)
+	for k, p in pairs(pages) do
+		p.Visible = (k == name)
+	end
+	for k, t in pairs(tabs) do
+		local on = (k == name)
+		t.b.BackgroundTransparency = on and 0.25 or 0.7
+		t.accent.Visible = on
+		t.ic.TextColor3 = on and C.text or C.sub
+		t.tx.TextColor3 = on and C.text or C.sub
+	end
+end
+
+for i, name in ipairs(tabList) do
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -20, 0, 28)
+	b.Position = UDim2.new(0, 10, 0, 152 + (i - 1) * 34)
+	b.BackgroundColor3 = C.row
+	b.BackgroundTransparency = 0.7
+	b.BorderSizePixel = 0
+	b.Text = ""
+	b.AutoButtonColor = false
+	b.Parent = side
+	corner(b, UDim.new(0, 8))
+
+	local accent = Instance.new("Frame")
+	accent.Size = UDim2.new(0, 3, 0, 16)
+	accent.Position = UDim2.new(0, 0, 0.5, -8)
+	accent.BackgroundColor3 = C.accent
+	accent.BorderSizePixel = 0
+	accent.Visible = false
+	accent.Parent = b
+	corner(accent, UDim.new(1, 0))
+
+	local ic = lbl(b, ICONS[name] or "•", 13, C.sub, Enum.Font.GothamBold, UDim2.new(0, 10, 0, 0), UDim2.new(0, 18, 1, 0), Enum.TextXAlignment.Center)
+	local tx = lbl(b, name, 11, C.sub, Enum.Font.GothamMedium, UDim2.new(0, 34, 0, 0), UDim2.new(1, -38, 1, 0))
+	tx.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local p = Instance.new("Frame")
+	p.Size = UDim2.new(1, 0, 1, 0)
+	p.BackgroundTransparency = 1
+	p.BorderSizePixel = 0
+	p.Visible = false
+	p.Parent = content
+
+	tabs[name] = { b = b, accent = accent, ic = ic, tx = tx }
+	pages[name] = p
+	b.MouseButton1Click:Connect(function()
+		showTab(name)
+	end)
+end
+
+-- Các tab chưa có tính năng
+for _, name in ipairs({ "Configs", "Info And Status" }) do
+	local pg = pages[name]
+	lbl(pg, name, 20, C.text, Enum.Font.GothamBold, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 0, 26))
+	lbl(pg, "Đang phát triển...", 11, C.sub, Enum.Font.Gotham, UDim2.new(0, 2, 0, 34), UDim2.new(1, -8, 0, 20))
+end
+
+-- Công tắc: initial = trạng thái ban đầu (đã tải từ file), cb(v) chạy khi bật/tắt
+-- Trả về { set = function(v) } để đổi trạng thái bằng code (dùng cho Reset)
+local function makeToggle(parent, y, title, desc, initial, cb)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 42)
+	row.Position = UDim2.new(0, 0, 0, y)
+	row.BackgroundColor3 = C.row
+	row.BackgroundTransparency = 0.35
+	row.BorderSizePixel = 0
+	row.Parent = parent
+	corner(row, UDim.new(0, 10))
+
+	lbl(row, title, 13, C.text, Enum.Font.GothamBold, UDim2.new(0, 14, 0, 4), UDim2.new(1, -76, 0, 17))
+	lbl(row, desc, 10, C.sub, Enum.Font.Gotham, UDim2.new(0, 14, 0, 22), UDim2.new(1, -76, 0, 16))
+
+	local pill = Instance.new("TextButton")
+	pill.Size = UDim2.new(0, 46, 0, 22)
+	pill.Position = UDim2.new(1, -58, 0.5, -11)
+	pill.BackgroundColor3 = C.box
+	pill.BorderSizePixel = 0
+	pill.Text = ""
+	pill.AutoButtonColor = false
+	pill.Parent = row
+	corner(pill, UDim.new(0, 11))
+	stroke(pill, C.sub, 1.2, 0.5)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 16, 0, 16)
+	knob.Position = UDim2.new(0, 3, 0.5, -8)
+	knob.BackgroundColor3 = C.sub
+	knob.BorderSizePixel = 0
+	knob.Parent = pill
+	corner(knob, UDim.new(1, 0))
+
+	local active = false
+	local function apply(v)
+		active = v
+		pill.BackgroundColor3 = v and C.on or C.box
+		knob.BackgroundColor3 = v and C.text or C.sub
+		knob.Position = v and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+	end
+	apply(initial == true)
+
+	pill.MouseButton1Click:Connect(function()
+		apply(not active)
+		if cb then
+			cb(active)
+		end
+	end)
+
+	return {
+		set = function(v)
+			apply(v == true)
+			if cb then
+				cb(active)
+			end
+		end,
+	}
+end
+
+-- Trang Farming
+local farmPage = pages["Farming"]
+lbl(farmPage, "Farming", 20, C.text, Enum.Font.GothamBold, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 0, 26))
+lbl(farmPage, "Select Weapon", 14, C.text, Enum.Font.GothamBold, UDim2.new(0, 0, 0, 32), UDim2.new(1, 0, 0, 20))
+
+local wRow = Instance.new("Frame")
+wRow.Size = UDim2.new(1, 0, 0, 54)
+wRow.Position = UDim2.new(0, 0, 0, 56)
+wRow.BackgroundColor3 = C.row
+wRow.BackgroundTransparency = 0.35
+wRow.BorderSizePixel = 0
+wRow.ZIndex = 20 -- để danh sách thả xuống nằm trên các hàng bên dưới
+wRow.Parent = farmPage
+corner(wRow, UDim.new(0, 10))
+
+lbl(wRow, "Select Weapon", 13, C.text, Enum.Font.GothamBold, UDim2.new(0, 14, 0, 6), UDim2.new(0.5, -14, 0, 16))
+local wDesc = lbl(wRow, "Chọn Vũ Khí (Cận chiến, Kiếm, Trái, Súng)", 10, C.sub, Enum.Font.Gotham, UDim2.new(0, 14, 0, 23), UDim2.new(0.5, -14, 0, 28))
+wDesc.TextWrapped = true
+wDesc.TextYAlignment = Enum.TextYAlignment.Top
+
+local wDrop = Instance.new("TextButton")
+wDrop.Size = UDim2.new(0, 100, 0, 26)
+wDrop.Position = UDim2.new(1, -112, 0.5, -13)
+wDrop.BackgroundColor3 = C.box
+wDrop.BorderSizePixel = 0
+wDrop.Text = ""
+wDrop.AutoButtonColor = false
+wDrop.Parent = wRow
+corner(wDrop, UDim.new(0, 6))
+local wDropText = lbl(wDrop, selectedWeapon, 11, C.text, Enum.Font.GothamMedium, UDim2.new(0, 10, 0, 0), UDim2.new(1, -30, 1, 0))
+lbl(wDrop, "▼", 8, C.sub, Enum.Font.Gotham, UDim2.new(1, -22, 0, 0), UDim2.new(0, 14, 1, 0), Enum.TextXAlignment.Center)
+
+local wList = Instance.new("Frame")
+wList.Size = UDim2.new(0, 100, 0, #WEAPON_OPTIONS * 26 + 6)
+wList.Position = UDim2.new(1, -112, 0, 46)
+wList.BackgroundColor3 = C.box
+wList.BorderSizePixel = 0
+wList.Visible = false
+wList.ZIndex = 5
+wList.Parent = wRow
+corner(wList, UDim.new(0, 6))
+stroke(wList, C.accent, 1, 0.6)
+
+for i, opt in ipairs(WEAPON_OPTIONS) do
+	local ob = Instance.new("TextButton")
+	ob.Size = UDim2.new(1, -8, 0, 24)
+	ob.Position = UDim2.new(0, 4, 0, 3 + (i - 1) * 26)
+	ob.BackgroundColor3 = C.row
+	ob.BackgroundTransparency = 1
+	ob.BorderSizePixel = 0
+	ob.Text = opt
+	ob.TextSize = 11
+	ob.TextColor3 = C.text
+	ob.Font = Enum.Font.GothamMedium
+	ob.AutoButtonColor = false
+	ob.ZIndex = 6
+	ob.Parent = wList
+	corner(ob, UDim.new(0, 5))
+
+	ob.MouseEnter:Connect(function()
+		ob.BackgroundTransparency = 0.4
+	end)
+	ob.MouseLeave:Connect(function()
+		ob.BackgroundTransparency = 1
+	end)
+	ob.MouseButton1Click:Connect(function()
+		selectedWeapon = opt
+		wDropText.Text = opt
+		wList.Visible = false
+		settings.weapon = opt
+		saveSettings()
+	end)
+end
+
+wDrop.MouseButton1Click:Connect(function()
+	wList.Visible = not wList.Visible
+end)
+
+lbl(farmPage, "Farming", 14, C.text, Enum.Font.GothamBold, UDim2.new(0, 0, 0, 118), UDim2.new(1, 0, 0, 20))
+
+local toggles = {}
+
+toggles.farm = makeToggle(farmPage, 142, "Auto Farm Level", "Tự Động Cày Cấp Độ", autoFarmEnabled, function(v)
+	autoFarmEnabled = v
+	lockedMob = nil
+	resetState()
+	settings.autoFarm = v
+	saveSettings()
+end)
+
+toggles.quest = makeToggle(farmPage, 190, "Auto Quest", "Tự Động Nhận Nhiệm Vụ", autoQuestEnabled, function(v)
+	autoQuestEnabled = v
+	settings.autoQuest = v
+	saveSettings()
+end)
+
+toggles.nearest = makeToggle(farmPage, 238, "Auto Farm Nearest", "Tự Động Đánh Quái Xung Quanh", autoNearestEnabled, function(v)
+	autoNearestEnabled = v
+	resetState()
+	settings.autoNearest = v
+	saveSettings()
+end)
+
+local statusLabel = lbl(farmPage, "Trạng thái: Đang tắt", 11, C.sub, Enum.Font.GothamMedium, UDim2.new(0, 2, 0, 284), UDim2.new(1, -8, 0, 18))
+
+-- Trang Setting
+local setPage = pages["Setting"]
+lbl(setPage, "Setting", 20, C.text, Enum.Font.GothamBold, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 0, 26))
+
+local rRow = Instance.new("Frame")
+rRow.Size = UDim2.new(1, 0, 0, 46)
+rRow.Position = UDim2.new(0, 0, 0, 34)
+rRow.BackgroundColor3 = C.row
+rRow.BackgroundTransparency = 0.35
+rRow.BorderSizePixel = 0
+rRow.Parent = setPage
+corner(rRow, UDim.new(0, 10))
+lbl(rRow, "Reset All Settings", 13, C.text, Enum.Font.GothamBold, UDim2.new(0, 14, 0, 6), UDim2.new(1, -110, 0, 17))
+lbl(rRow, "Đưa mọi cài đặt về mặc định ban đầu", 10, C.sub, Enum.Font.Gotham, UDim2.new(0, 14, 0, 24), UDim2.new(1, -110, 0, 16))
+
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0, 76, 0, 26)
+resetBtn.Position = UDim2.new(1, -88, 0.5, -13)
+resetBtn.BackgroundColor3 = C.danger
+resetBtn.BorderSizePixel = 0
+resetBtn.Text = "Reset"
+resetBtn.TextSize = 12
+resetBtn.TextColor3 = C.text
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.AutoButtonColor = true
+resetBtn.Parent = rRow
+corner(resetBtn, UDim.new(0, 6))
+
+local saveInfo = lbl(
+	setPage,
+	canSave and "Tự động lưu: Bật (mọi thay đổi được lưu cho lần chạy sau)" or "Tự động lưu: Tắt (executor không hỗ trợ writefile/readfile)",
+	10,
+	C.sub,
+	Enum.Font.Gotham,
+	UDim2.new(0, 2, 0, 88),
+	UDim2.new(1, -8, 0, 30)
+)
+saveInfo.TextWrapped = true
+saveInfo.TextYAlignment = Enum.TextYAlignment.Top
+
+local function resetAllSettings()
+	-- Tắt hết công tắc (mỗi công tắc tự cập nhật biến và lưu lại)
+	toggles.farm.set(false)
+	toggles.quest.set(false)
+	toggles.nearest.set(false)
+
+	-- Vũ khí về mặc định
+	selectedWeapon = DEFAULTS.weapon
+	wDropText.Text = selectedWeapon
+	wList.Visible = false
+
+	-- Ghi lại setting mặc định
+	for k, v in pairs(DEFAULTS) do
+		settings[k] = v
+	end
+	saveSettings()
+
+	-- Cửa sổ về vị trí / cỡ ban đầu
+	main.Position = UDim2.new(0.5, 0, 0.5, 0)
+	maximized = false
+	uiScale.Scale = baseScale
+
+	lockedMob = nil
+	resetState()
+end
+
+resetBtn.MouseButton1Click:Connect(function()
+	resetAllSettings()
+	resetBtn.Text = "Đã reset"
+	task.delay(1.5, function()
+		if resetBtn and resetBtn.Parent then
+			resetBtn.Text = "Reset"
+		end
+	end)
+end)
+
+showTab("Farming")
+
+gui.Parent = guiParent
+
+-- ================= LOGIC =================
+local function getLevel()
+	local ok, lv = pcall(function()
+		local d = lp:FindFirstChild("Data")
+		local v = d and d:FindFirstChild("Level")
+		return v and tonumber(v.Value)
+	end)
+	return (ok and lv) or 1
+end
+
+local function getSpot(lv)
+	local best
+	for _, s in ipairs(MOB_SPOTS) do
+		if s.level <= lv and (not best or s.level > best.level) then
+			best = s
+		end
+	end
+	return best
+end
+
+local function hasQuest()
+	local ok, r = pcall(function()
+		local pg = lp:FindFirstChild("PlayerGui")
+		local m = pg and pg:FindFirstChild("Main")
+		local q = m and m:FindFirstChild("Quest")
+		return q and q.Visible == true
+	end)
+	return ok and r or false
+end
+
+local function startQuest(spot)
+	if not autoQuestEnabled or not spot or hasQuest() then
+		return
+	end
+	if tick() - lastQuestCheck < 1 then
+		return
+	end
+	lastQuestCheck = tick()
+	pcall(function()
+		local rem = ReplicatedStorage:FindFirstChild("Remotes")
+		local cf = rem and rem:FindFirstChild("CommF_")
+		if cf then
+			cf:InvokeServer("StartQuest", spot.questNpc, spot.questIndex or 1)
+		end
+	end)
+end
+
+local function ensureBuso()
+	if tick() - lastAuraCheck < 2 then
+		return
+	end
+	lastAuraCheck = tick()
+	local char = lp.Character
+	if char and not char:FindFirstChild("HasBuso") then
+		pcall(function()
+			local rem = ReplicatedStorage:FindFirstChild("Remotes")
+			local cf = rem and rem:FindFirstChild("CommF_")
+			if cf then
+				cf:InvokeServer("Buso")
+			end
+		end)
+	end
+end
+
+local MELEE_KEYWORDS = {
+	"combat", "dark step", "electric", "water kung fu", "dragon breath",
+	"superhuman", "death step", "sharkman", "electric claw", "dragon talon", "godhuman", "sanguine",
+}
+
+local function isMelee(tool)
+	if not tool or not tool:IsA("Tool") then
+		return false
+	end
+	if tool.ToolTip == "Melee" then
+		return true
+	end
+	local low = string.lower(tool.Name or "")
+	for _, kw in ipairs(MELEE_KEYWORDS) do
+		if string.find(low, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Tool khớp với loại vũ khí đang chọn trong menu
+local function matchesSelected(tool)
+	if not tool or not tool:IsA("Tool") then
+		return false
+	end
+	if selectedWeapon == "Melee" then
+		return isMelee(tool)
+	end
+	return tool.ToolTip == selectedWeapon
+end
+
+local function findTool(container, pred)
+	for _, t in ipairs(container:GetChildren()) do
+		if t:IsA("Tool") and pred(t) then
+			return t
+		end
+	end
+	return nil
+end
+
+local function equipWeapon()
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local bp = lp:FindFirstChild("Backpack")
+	if not char or not hum then
+		return nil
+	end
+
+	-- 1) Vũ khí đã chọn (đang cầm hoặc trong túi)
+	local held = findTool(char, matchesSelected)
+	if held then
+		return held
+	end
+	if bp then
+		local t = findTool(bp, matchesSelected)
+		if t then
+			pcall(function() hum:EquipTool(t) end)
+			return t
+		end
+	end
+
+	-- 2) Không có: dùng cận chiến
+	local heldMelee = findTool(char, isMelee)
+	if heldMelee then
+		return heldMelee
+	end
+	if bp then
+		local t = findTool(bp, isMelee)
+		if t then
+			pcall(function() hum:EquipTool(t) end)
+			return t
+		end
+		-- 3) Vẫn không có: lấy tool bất kỳ (trừ Compass / Den Den Mushi)
+		local any = findTool(bp, function(x)
+			return x.Name ~= "Compass" and x.Name ~= "Den Den Mushi"
+		end)
+		if any then
+			pcall(function() hum:EquipTool(any) end)
+			return any
+		end
+	end
+
+	return findTool(char, function() return true end)
+end
+
+local function mobValid(m, spot)
+	if not m or not m.Parent then
+		return false
+	end
+	local h = m:FindFirstChildOfClass("Humanoid")
+	local r = m:FindFirstChild("HumanoidRootPart")
+	if not h or h.Health <= 0 or not r then
+		return false
+	end
+	if spot and not string.find(string.lower(m.Name or ""), string.lower(spot.name), 1, true) then
+		return false
+	end
+	return true
+end
+
+local function findTarget(spot)
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not hrp or not enemies or not spot then
+		return nil, nil, {}
+	end
+
+	if not mobValid(lockedMob, spot) then
+		lockedMob = nil
+		hoverAnchor = nil
+		lockedHoverCF = nil
+		local bestDist = SEARCH_RANGE
+		for _, m in ipairs(enemies:GetChildren()) do
+			if mobValid(m, spot) then
+				local r = m:FindFirstChild("HumanoidRootPart")
+				local d = (r.Position - hrp.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					lockedMob = m
+				end
+			end
+		end
+	end
+
+	if not mobValid(lockedMob, spot) then
+		return nil, nil, {}
+	end
+
+	local mainRoot = lockedMob:FindFirstChild("HumanoidRootPart")
+	local list = {}
+	for _, m in ipairs(enemies:GetChildren()) do
+		if mobValid(m, spot) then
+			local r = m:FindFirstChild("HumanoidRootPart")
+			if (r.Position - mainRoot.Position).Magnitude <= 55 then
+				if m ~= lockedMob then
+					pcall(function()
+						r.CFrame = mainRoot.CFrame
+						r.CanCollide = false
+						r.AssemblyLinearVelocity = Vector3.zero
+					end)
+				end
+				table.insert(list, m)
+			end
+		end
+	end
+	return lockedMob, mainRoot, list
+end
+
+local CombatFrameworkG = nil
+pcall(function()
+	local ps = lp:FindFirstChild("PlayerScripts")
+	local cf = ps and ps:FindFirstChild("CombatFramework")
+	if cf and typeof(getsenv) == "function" then
+		local env = getsenv(cf)
+		if env and env._G then
+			CombatFrameworkG = env._G
+		end
+	end
+end)
+
+local RegisterAttack, RegisterHit
+pcall(function()
+	local modules = ReplicatedStorage:FindFirstChild("Modules")
+	local net = modules and modules:FindFirstChild("Net")
+	if net then
+		RegisterAttack = net:FindFirstChild("RE/RegisterAttack")
+		RegisterHit = net:FindFirstChild("RE/RegisterHit")
+	end
+end)
+
+local function attackTargets(tool, targets)
+	if #targets == 0 then
+		return
+	end
+	if tick() - lastAttackTime < 0.12 then
+		return
+	end
+	lastAttackTime = tick()
+
+	local ctrl = CombatFrameworkG and CombatFrameworkG.activeController
+	if ctrl then
+		pcall(function()
+			ctrl.timeToNextAttack = 0
+			ctrl.timeToNextBlock = 0
+			ctrl.hitboxMagnitude = ATTACK_RANGE
+			if ctrl.blades and #ctrl.blades > 0 then
+				ctrl:attack()
+			end
+		end)
+	end
+
+	if tool and tool.Parent == lp.Character then
+		pcall(function() tool:Activate() end)
+	end
+
+	if RegisterAttack and RegisterHit then
+		pcall(function()
+			local hitList, mainHead = {}, nil
+			local myRoot = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+			for _, m in ipairs(targets) do
+				local hd = m:FindFirstChild("Head") or m:FindFirstChild("HumanoidRootPart")
+				if hd and (not myRoot or (hd.Position - myRoot.Position).Magnitude <= ATTACK_RANGE) then
+					table.insert(hitList, { m, hd })
+					mainHead = mainHead or hd
+				end
+			end
+			if mainHead and #hitList > 0 then
+				RegisterAttack:FireServer(0)
+				RegisterHit:FireServer(mainHead, hitList)
+			end
+		end)
+	end
+end
+
+local function stepFlight(targetPos, dt, hoverMode)
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp then
+		return
+	end
+
+	if hum then
+		pcall(function()
+			hum.PlatformStand = hoverMode or false
+			hum.AutoRotate = not hoverMode
+		end)
+	end
+
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.CanCollide = false
+		end
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+
+	if hoverMode then
+		if not hoverAnchor or not lockedHoverCF
+			or math.abs(hoverAnchor.Y - targetPos.Y) > 6
+			or Vector3.new(hoverAnchor.X - targetPos.X, 0, hoverAnchor.Z - targetPos.Z).Magnitude > 22 then
+			hoverAnchor = targetPos
+			-- Hướng cố định (nhìn xuống). Muốn đứng thẳng thì bỏ phần "* CFrame.Angles(...)"
+			lockedHoverCF = CFrame.new(hoverAnchor) * CFrame.Angles(math.rad(-90), 0, 0)
+		end
+		hrp.CFrame = lockedHoverCF
+		return
+	end
+
+	hoverAnchor = nil
+	lockedHoverCF = nil
+
+	local horizDist = Vector3.new(targetPos.X - hrp.Position.X, 0, targetPos.Z - hrp.Position.Z).Magnitude
+	local goal = targetPos
+	if horizDist > 24 then
+		local safeY = math.max(targetPos.Y + FARM_HEIGHT + 6, math.min(hrp.Position.Y, targetPos.Y + FARM_HEIGHT + 14))
+		goal = Vector3.new(targetPos.X, safeY, targetPos.Z)
+	end
+
+	local delta = goal - hrp.Position
+	if delta.Magnitude > 0.25 then
+		local step = math.min(delta.Magnitude, FLY_SPEED * dt)
+		local nextPos = hrp.Position + delta.Unit * step
+		hrp.CFrame = CFrame.new(nextPos)
+	end
+end
+
+-- Auto Farm Level: bay tới khu cày, bay lên trên đầu quái và đánh
+local function runFarm(spot, dt)
+	ensureBuso()
+	local tool = equipWeapon()
+	local target, root, list = findTarget(spot)
+
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+
+	-- Chưa thấy quái: bay tới khu cày
+	if not target or not root then
+		statusLabel.Text = "Trạng thái: Đang bay tới " .. spot.name
+		stepFlight(spot.cf.Position + Vector3.new(0, FARM_HEIGHT, 0), dt, false)
+		return
+	end
+
+	statusLabel.Text = "Trạng thái: Đang cày " .. target.Name
+	local hoverPos = root.Position + Vector3.new(0, FARM_HEIGHT, 0)
+	local toHover = (hoverPos - hrp.Position).Magnitude
+	local hovering = (hoverAnchor ~= nil and toHover < 60) or toHover < 8
+
+	stepFlight(hoverPos, dt, hovering)
+	if hovering then
+		attackTargets(tool, list)
+	end
+end
+
+-- Auto Farm Nearest: đứng yên, đánh mọi quái trong bán kính NEAREST_RANGE
+local function runNearest()
+	resetState()
+
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not hrp or not enemies then
+		return
+	end
+
+	local list = {}
+	for _, m in ipairs(enemies:GetChildren()) do
+		if mobValid(m, nil) then
+			local r = m:FindFirstChild("HumanoidRootPart")
+			if (r.Position - hrp.Position).Magnitude <= NEAREST_RANGE then
+				table.insert(list, m)
+			end
+		end
+	end
+
+	ensureBuso()
+	local tool = equipWeapon()
+
+	if #list > 0 then
+		statusLabel.Text = "Trạng thái: Đánh quái xung quanh (" .. #list .. ")"
+		attackTargets(tool, list)
+	else
+		statusLabel.Text = "Trạng thái: Đang chờ quái xung quanh"
+	end
+end
+
+-- Chống AFK
+pcall(function()
+	sharedEnv.BanhmiHubIdle = lp.Idled:Connect(function()
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end)
+end)
+
+-- Vòng lặp chính
+heartbeatConn = RunService.Heartbeat:Connect(function(dt)
+	pcall(function()
+		if not autoFarmEnabled and not autoQuestEnabled and not autoNearestEnabled then
+			resetState()
+			statusLabel.Text = "Trạng thái: Đang tắt"
+			return
+		end
+
+		local spot = getSpot(getLevel())
+		if autoQuestEnabled and spot then
+			startQuest(spot)
+		end
+
+		if autoFarmEnabled and spot then
+			runFarm(spot, dt)
+			return
+		end
+
+		if autoNearestEnabled then
+			runNearest()
+			return
+		end
+
+		resetState()
+		if autoFarmEnabled then
+			statusLabel.Text = "Trạng thái: Chưa đủ cấp (cần từ 700)"
+		else
+			statusLabel.Text = "Trạng thái: Auto Quest đang bật"
+		end
+	end)
+end)
+sharedEnv.BanhmiHubConn = heartbeatConn
+
+-- Khoá vị trí + hướng ngay trước mỗi bước vật lý để nhân vật đứng im, không xoay
+steppedConn = RunService.Stepped:Connect(function()
+	pcall(function()
+		local cf = lockedHoverCF
+		if not cf or not autoFarmEnabled then
+			return
+		end
+		local char = lp.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			hrp.CFrame = cf
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+	end)
+end)
+sharedEnv.BanhmiHubStepped = steppedConn
